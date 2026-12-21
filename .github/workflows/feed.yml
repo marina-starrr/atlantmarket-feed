@@ -1,4 +1,4 @@
-# Готовий фід Atlantmarket для Prom.ua — оновлюється кожні 3 години.
+# Готові фіди Atlantmarket і Mangalzavod для Prom.ua — оновлюються кожні 3 години.
 # Бере фід Atlantmarket для Prom і дилерський прайс, прибирає ножі, товари зі знижкою від РРЦ < 23%
 # і товари, яких немає в прайсі, й публікує результат на GitHub Pages:
 #   https://<користувач>.github.io/<репозиторій>/atlantmarket-prom.xml
@@ -6,9 +6,12 @@
 #
 # Секрети (Settings → Secrets and variables → Actions → New repository secret):
 #   ATLANT_LOGIN, ATLANT_PASSWORD — вхід у кабінет Atlantmarket (прайс XML доступний лише після входу)
+#   MANGAL_HASH     — hash_tag з посилання на фід Mangalzavod
+#   MANGAL_SHEET_ID — id Google-таблиці прайсу Mangalzavod (оптові ціни — тому не в коді)
+# Mangalzavod: ціна = МРЦ з прайсу, без oldprice, без казанів/чавуну, без товарів зі знижкою B < 23% (scripts/mangal.mjs).
 # Сам дилерський прайс (оптові ціни) нікуди не публікується — він лише на час збирання.
 
-name: Фід Atlantmarket для Prom
+name: Фіди для Prom
 
 on:
   schedule:
@@ -37,40 +40,76 @@ jobs:
         with:
           node-version: 22
 
-      - name: Завантажити фід і прайс
+      - name: Atlantmarket
+        id: atl
+        continue-on-error: true
         env:
           ATLANT_LOGIN: ${{ secrets.ATLANT_LOGIN }}
           ATLANT_PASSWORD: ${{ secrets.ATLANT_PASSWORD }}
         run: |
           test -n "$ATLANT_LOGIN" -a -n "$ATLANT_PASSWORD" || { echo "::error::Немає секретів ATLANT_LOGIN / ATLANT_PASSWORD"; exit 1; }
-          mkdir -p raw site
-          curl -fsSL --retry 3 --max-time 180 -o raw/feed.xml 'https://atlantmarket.com.ua/price1/prom/atlantmarketprom(false).xml'
+          mkdir -p raw/atl site
+          curl -fsSL --retry 3 --max-time 180 -o raw/atl/feed.xml 'https://atlantmarket.com.ua/price1/prom/atlantmarketprom(false).xml'
           # Вхід у кабінет (Bitrix): спершу сторінка входу — кука сесії й sessid, потім форма
-          J=raw/cookies.txt
+          J=raw/atl/cookies.txt
           SESSID=$(curl -fsSL -c $J -b $J https://atlantmarket.com.ua/b2b/ | grep -o 'name="sessid" id="sessid[^"]*" value="[^"]*"' | head -1 | sed 's/.*value="//;s/"$//')
           test -n "$SESSID" || { echo "::error::Не знайшла форму входу Atlantmarket"; exit 1; }
           curl -fsSL -c $J -b $J -o /dev/null https://atlantmarket.com.ua/b2b/ \
             -d AUTH_FORM=Y -d TYPE=AUTH -d USER_REMEMBER=Y -d "sessid=$SESSID" --data-urlencode "backurl=/cabinet/" \
             --data-urlencode "USER_LOGIN=$ATLANT_LOGIN" --data-urlencode "USER_PASSWORD=$ATLANT_PASSWORD" --data-urlencode "Login=Войти"
-          curl -fsSL --retry 3 --max-time 180 -c $J -b $J -o raw/price.xml 'https://atlantmarket.com.ua/cabinet/pricelist/download.php?type=xml'
+          curl -fsSL --retry 3 --max-time 180 -c $J -b $J -o raw/atl/price.xml 'https://atlantmarket.com.ua/cabinet/pricelist/download.php?type=xml'
           rm -f $J
-          if ! head -c 500 raw/price.xml | grep -q '<items>'; then
-            echo "::error::Прайс не завантажився — схоже, вхід у кабінет не вдався (перевірте логін і пароль у секретах)"; head -c 300 raw/price.xml | grep -o '<title>[^<]*' || true; exit 1
+          if ! head -c 500 raw/atl/price.xml | grep -q '<items>'; then
+            echo "::error::Прайс Atlantmarket не завантажився — схоже, вхід у кабінет не вдався (перевірте логін і пароль у секретах)"; exit 1
           fi
-          ls -l raw
+          node scripts/clean.mjs raw/atl/feed.xml raw/atl/clean.xml
+          node scripts/final.mjs raw/atl/clean.xml raw/atl/price.xml raw/atl/final.xml
+          n=$(grep -c '<offer ' raw/atl/final.xml || true)
+          echo "Atlantmarket, товарів: $n"
+          if [ "$n" -lt 1000 ]; then echo "::error::Atlantmarket: замало товарів ($n)"; exit 1; fi
+          cp raw/atl/final.xml site/atlantmarket-prom.xml
 
-      - name: Зібрати фід
+      - name: Mangalzavod
+        id: mz
+        continue-on-error: true
+        env:
+          MANGAL_HASH: ${{ secrets.MANGAL_HASH }}
+          MANGAL_SHEET_ID: ${{ secrets.MANGAL_SHEET_ID }}
         run: |
-          node scripts/clean.mjs raw/feed.xml raw/clean.xml
-          node scripts/final.mjs raw/clean.xml raw/price.xml raw/final.xml
-          n=$(grep -c '<offer ' raw/final.xml || true)
-          echo "Товарів у фіді: $n"
-          if [ "$n" -lt 1000 ]; then echo "::error::Замало товарів ($n) — не публікую, лишається стара версія"; exit 1; fi
-          cp raw/final.xml site/atlantmarket-prom.xml
-          echo '<!doctype html><meta charset="utf-8"><title>Фід</title><a href="atlantmarket-prom.xml">atlantmarket-prom.xml</a>' > site/index.html
+          test -n "$MANGAL_HASH" -a -n "$MANGAL_SHEET_ID" || { echo "::error::Немає секретів MANGAL_HASH / MANGAL_SHEET_ID"; exit 1; }
+          mkdir -p raw/mz site
+          B="https://mangalzavod.com.ua/products_feed.xml?hash_tag=$MANGAL_HASH&sales_notes=&product_ids=&label_ids=12226389&html_description=0&yandex_cpa=&process_presence_sure=&extra_fields=&group_ids="
+          curl -fsSL --retry 3 --max-time 180 -o raw/mz/feed.xml "$B&exclude_fields=&languages=uk%2Cru"
+          curl -fsSL --retry 3 --max-time 180 -o raw/mz/feed-uk.xml "$B&exclude_fields=description&languages=uk"
+          # Вкладка прайсу з усіма товарами (Код, МРЦ, Ціна B …)
+          curl -fsSL --retry 3 --max-time 120 -o raw/mz/price.csv "https://docs.google.com/spreadsheets/d/$MANGAL_SHEET_ID/export?format=csv&gid=1896069553"
+          node scripts/mangal.mjs raw/mz/feed.xml raw/mz/feed-uk.xml raw/mz/price.csv raw/mz/final.xml
+          n=$(grep -c '<offer ' raw/mz/final.xml || true)
+          echo "Mangalzavod, товарів: $n"
+          if [ "$n" -lt 500 ]; then echo "::error::Mangalzavod: замало товарів ($n)"; exit 1; fi
+          cp raw/mz/final.xml site/mangalzavod-prom.xml
+
+      - name: Якщо якийсь фід не зібрався — лишити попередню версію
+        run: |
+          mkdir -p site
+          for f in atlantmarket-prom.xml mangalzavod-prom.xml; do
+            if [ ! -s "site/$f" ]; then
+              echo "::warning::$f не зібрався — публікую попередню версію"
+              curl -fsSL --max-time 120 -o "site/$f" "https://marina-starrr.github.io/atlantmarket-feed/$f" || rm -f "site/$f"
+            fi
+          done
+          ls site/*.xml >/dev/null 2>&1 || { echo "::error::Немає жодного фіду"; exit 1; }
+          { echo '<!doctype html><meta charset="utf-8"><title>Фіди для Prom</title>'; for f in site/*.xml; do b=$(basename $f); echo "<p><a href=\"$b\">$b</a></p>"; done; } > site/index.html
+          ls -l site
 
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
       - id: deploy
         uses: actions/deploy-pages@v4
+
+      - name: Позначити запуск червоним, якщо якийсь фід не оновився
+        if: steps.atl.outcome == 'failure' || steps.mz.outcome == 'failure'
+        run: |
+          echo "::error::Не оновився: ${{ steps.atl.outcome == 'failure' && 'Atlantmarket ' || '' }}${{ steps.mz.outcome == 'failure' && 'Mangalzavod' || '' }} — опубліковано попередню версію"
+          exit 1
