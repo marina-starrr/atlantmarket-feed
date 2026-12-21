@@ -67,6 +67,26 @@ xml = xml.replace(/<offer\b[^>]*>[\s\S]*?<\/offer>\s*/g, (o) => {
   return o;
 });
 
+// Різновиди (group_id): Prom приймає групу, лише якщо варіанти відрізняються не більш ніж 2 характеристиками
+// («перевищений ліміт унікальних характеристик (3)» — відкидає половину групи). Таким групам прибираємо
+// group_id — варіанти стають окремими товарами (назви в них і так різні: колір, довжина).
+const groups = new Map();
+for (const [, attrs, body] of xml.matchAll(/<offer\b([^>]*)>([\s\S]*?)<\/offer>/g)) {
+  const g = (attrs.match(/\bgroup_id="([^"]+)"/) || [])[1];
+  if (!g) continue;
+  const params = new Map([...body.matchAll(/<param name="([^"]+)"[^>]*>([^<]*)<\/param>/g)].map((m) => [m[1], m[2].trim()]));
+  if (!groups.has(g)) groups.set(g, []);
+  groups.get(g).push(params);
+}
+const ungroup = new Set();
+for (const [g, list] of groups) {
+  const keys = new Set(list.flatMap((p) => [...p.keys()]));
+  const varying = [...keys].filter((k) => new Set(list.map((p) => p.get(k) ?? '∅')).size > 1);
+  if (varying.length > 2) ungroup.add(g);
+}
+let ungrouped = 0;
+xml = xml.replace(/(<offer\b[^>]*?)\s+group_id="([^"]+)"/g, (m, pre, g) => (ungroup.has(g) ? (ungrouped++, pre) : m));
+
 const keep = new Set();
 for (const id of usedCats) { let c = id, g = 0; while (c && cats.has(c) && g++ < 10) { keep.add(c); c = cats.get(c).parent; } }
 xml = xml.replace(/<category\b([^>]*)>([^<]*)<\/category>\s*/g, (c, attrs) => {
@@ -76,5 +96,5 @@ xml = xml.replace(/<category\b([^>]*)>([^<]*)<\/category>\s*/g, (c, attrs) => {
 });
 
 fs.writeFileSync(outPath, xml);
-console.log(JSON.stringify({ kept, inStock, priceChanged, picsCut, categories: keep.size, removed: Object.fromEntries(Object.entries(removed).map(([k, v]) => [k, v.length])) }));
+console.log(JSON.stringify({ kept, inStock, priceChanged, picsCut, ungroupedGroups: ungroup.size, ungrouped, categories: keep.size, removed: Object.fromEntries(Object.entries(removed).map(([k, v]) => [k, v.length])) }));
 fs.writeFileSync(outPath.replace(/\.xml$/, '.removed.json'), JSON.stringify(removed, null, 1));
