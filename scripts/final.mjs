@@ -27,20 +27,28 @@ for (const m of xml.matchAll(/<category\b([^>]*)>([^<]*)<\/category>/g)) {
 }
 const rootName = (id) => { let c = cats.get(id), last = c, g = 0; while (c && g++ < 10) { last = c; c = cats.get(c.parent); } return last ? last.name : ''; };
 
-// Аксесуари з розділу «Ножі» (чохли, затискачі) сертифіката не потребують — лишаємо
-const isAccessory = (name) => /^\s*(чохол|чорний затискач|затискач|кліпса|підвіска)/i.test(name) && !/(^|\s)н[iі]ж(\s|$)/i.test(name);
+const catPath = (id) => { const p = []; let c = cats.get(id), g = 0; while (c && g++ < 10) { p.push(c.name); c = cats.get(c.parent); } return p.join(' / '); };
+// Prom показує «лише на сайті продавця» (потрібен висновок експерта) і ножі, і все з розділів ножів —
+// чохли, кліпси, підвіски (перевірено звітом імпорту 21.12.2026) — тож прибираємо весь розділ.
 const isBlade = (name, catId) =>
-  (/^Ножі/.test(rootName(catId)) && !isAccessory(name)) ||
-  /(^|\s)н[iі]ж(\s|$)/i.test(name) ||           // «Ніж …», «Багатофункціональний ніж …», «+ ніж складаний»
+  /^Ножі/.test(rootName(catId)) || /(^|\s)н[оі]ж/i.test(catPath(catId)) ||
+  /(^|\s)(н[iі]ж|нож[іi]в|ножем)(\s|$)/i.test(name) ||   // «Ніж …», «Набір ножів …»; «(ложка, виделка, ніж)» Prom пропускає
   /^\s*(сокира|мачете|лезо для ножа)/i.test(name);
+// Приладдя до зброї («мастило для зброї» Brunox Prom пропускає): ліхтарі до пістолета, кріплення на планку (Пікатіні), виносні тактичні кнопки
+const isWeaponGear = (name) => /до пістолета|до зброї|на зброю|на планку|пікатін|виносна тактична кнопка/i.test(name);
+const exclude = JSON.parse(fs.readFileSync(new URL('./atlantmarket-exclude.json', import.meta.url), 'utf8'));
+const exOffers = new Set(exclude.offers), exPics = new Set(exclude.pictures);
 
-const removed = { lowMargin: [], blade: [], noPrice: [], notInPrice: [] };
+const removed = { lowMargin: [], blade: [], weaponGear: [], excluded: [], noPrice: [], notInPrice: [] };
 let kept = 0, inStock = 0;
 const usedCats = new Set();
 xml = xml.replace(/<offer\b[^>]*>[\s\S]*?<\/offer>\s*/g, (o) => {
   const name = t(o, 'name'), catId = t(o, 'categoryId'), sku = t(o, 'barcode'), id = o.match(/id="([^"]+)"/)[1];
   const row = { id, sku, name };
   if (isBlade(name, catId)) { removed.blade.push(row); return ''; }
+  if (isWeaponGear(name)) { removed.weaponGear.push(row); return ''; }
+  if (exOffers.has(id)) { removed.excluded.push(row); return ''; }
+  o = o.replace(/\s*<picture>([^<]*)<\/picture>/g, (m, u) => (exPics.has(u.trim()) ? '' : m));
   const pr = price.get(sku);
   if (!pr) { removed.notInPrice.push(row); return ''; }
   if (!(pr.p > 0 && pr.r > 0)) { removed.noPrice.push(row); return ''; }

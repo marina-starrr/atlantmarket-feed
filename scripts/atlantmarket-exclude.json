@@ -1,0 +1,8 @@
+{
+  "_": "Винятки для фіду Atlantmarket. offers — id товарів, які Prom показує «лише на сайті продавця» і які не ловлять загальні правила; pictures — фото, які Prom не може завантажити (понад 10 МБ або збій).",
+  "offers": ["70368", "73137", "73142"],
+  "pictures": [
+    "https://atlantmarket.com.ua/upload/iblock/3c3/IMG_9025.JPG",
+    "https://atlantmarket.com.ua/upload/iblock/9e0/guvg80wtw2w5ld570i6l11vq9vxfstc8/DSCF8997.jpg"
+  ]
+}
