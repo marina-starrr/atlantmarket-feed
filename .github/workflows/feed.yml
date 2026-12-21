@@ -4,8 +4,8 @@
 #   https://<користувач>.github.io/<репозиторій>/atlantmarket-prom.xml
 # Якщо щось пішло не так (сайт постачальника не відповів, файл зламаний), стара версія лишається на місці.
 #
-# Секрет (Settings → Secrets and variables → Actions → New repository secret):
-#   ATLANT_PRICE_URL — посилання «Завантажити прайс в форматі XML» з кабінету Atlantmarket
+# Секрети (Settings → Secrets and variables → Actions → New repository secret):
+#   ATLANT_LOGIN, ATLANT_PASSWORD — вхід у кабінет Atlantmarket (прайс XML доступний лише після входу)
 # Сам дилерський прайс (оптові ціни) нікуди не публікується — він лише на час збирання.
 
 name: Фід Atlantmarket для Prom
@@ -39,12 +39,24 @@ jobs:
 
       - name: Завантажити фід і прайс
         env:
-          PRICE_URL: ${{ secrets.ATLANT_PRICE_URL }}
+          ATLANT_LOGIN: ${{ secrets.ATLANT_LOGIN }}
+          ATLANT_PASSWORD: ${{ secrets.ATLANT_PASSWORD }}
         run: |
-          test -n "$PRICE_URL" || { echo "::error::Немає секрету ATLANT_PRICE_URL"; exit 1; }
+          test -n "$ATLANT_LOGIN" -a -n "$ATLANT_PASSWORD" || { echo "::error::Немає секретів ATLANT_LOGIN / ATLANT_PASSWORD"; exit 1; }
           mkdir -p raw site
           curl -fsSL --retry 3 --max-time 180 -o raw/feed.xml 'https://atlantmarket.com.ua/price1/prom/atlantmarketprom(false).xml'
-          curl -fsSL --retry 3 --max-time 180 -o raw/price.xml "$PRICE_URL"
+          # Вхід у кабінет (Bitrix): спершу сторінка входу — кука сесії й sessid, потім форма
+          J=raw/cookies.txt
+          SESSID=$(curl -fsSL -c $J -b $J https://atlantmarket.com.ua/b2b/ | grep -o 'name="sessid" id="sessid[^"]*" value="[^"]*"' | head -1 | sed 's/.*value="//;s/"$//')
+          test -n "$SESSID" || { echo "::error::Не знайшла форму входу Atlantmarket"; exit 1; }
+          curl -fsSL -c $J -b $J -o /dev/null https://atlantmarket.com.ua/b2b/ \
+            -d AUTH_FORM=Y -d TYPE=AUTH -d USER_REMEMBER=Y -d "sessid=$SESSID" --data-urlencode "backurl=/cabinet/" \
+            --data-urlencode "USER_LOGIN=$ATLANT_LOGIN" --data-urlencode "USER_PASSWORD=$ATLANT_PASSWORD" --data-urlencode "Login=Войти"
+          curl -fsSL --retry 3 --max-time 180 -c $J -b $J -o raw/price.xml 'https://atlantmarket.com.ua/cabinet/pricelist/download.php?type=xml'
+          rm -f $J
+          if ! head -c 500 raw/price.xml | grep -q '<items>'; then
+            echo "::error::Прайс не завантажився — схоже, вхід у кабінет не вдався (перевірте логін і пароль у секретах)"; head -c 300 raw/price.xml | grep -o '<title>[^<]*' || true; exit 1
+          fi
           ls -l raw
 
       - name: Зібрати фід
