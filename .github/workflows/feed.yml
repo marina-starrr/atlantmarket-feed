@@ -1,0 +1,64 @@
+# Готовий фід Atlantmarket для Prom.ua — оновлюється кожні 3 години.
+# Бере фід Atlantmarket для Prom і дилерський прайс, прибирає ножі, товари зі знижкою від РРЦ < 23%
+# і товари, яких немає в прайсі, й публікує результат на GitHub Pages:
+#   https://<користувач>.github.io/<репозиторій>/atlantmarket-prom.xml
+# Якщо щось пішло не так (сайт постачальника не відповів, файл зламаний), стара версія лишається на місці.
+#
+# Секрет (Settings → Secrets and variables → Actions → New repository secret):
+#   ATLANT_PRICE_URL — посилання «Завантажити прайс в форматі XML» з кабінету Atlantmarket
+# Сам дилерський прайс (оптові ціни) нікуди не публікується — він лише на час збирання.
+
+name: Фід Atlantmarket для Prom
+
+on:
+  schedule:
+    - cron: '23 */3 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Завантажити фід і прайс
+        env:
+          PRICE_URL: ${{ secrets.ATLANT_PRICE_URL }}
+        run: |
+          test -n "$PRICE_URL" || { echo "::error::Немає секрету ATLANT_PRICE_URL"; exit 1; }
+          mkdir -p raw site
+          curl -fsSL --retry 3 --max-time 180 -o raw/feed.xml 'https://atlantmarket.com.ua/price1/prom/atlantmarketprom(false).xml'
+          curl -fsSL --retry 3 --max-time 180 -o raw/price.xml "$PRICE_URL"
+          ls -l raw
+
+      - name: Зібрати фід
+        run: |
+          node scripts/clean.mjs raw/feed.xml raw/clean.xml
+          node scripts/final.mjs raw/clean.xml raw/price.xml raw/final.xml
+          n=$(grep -c '<offer ' raw/final.xml || true)
+          echo "Товарів у фіді: $n"
+          if [ "$n" -lt 1000 ]; then echo "::error::Замало товарів ($n) — не публікую, лишається стара версія"; exit 1; fi
+          cp raw/final.xml site/atlantmarket-prom.xml
+          echo '<!doctype html><meta charset="utf-8"><title>Фід</title><a href="atlantmarket-prom.xml">atlantmarket-prom.xml</a>' > site/index.html
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
