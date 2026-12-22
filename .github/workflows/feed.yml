@@ -1,4 +1,4 @@
-# Готові фіди Atlantmarket і Mangalzavod для Prom.ua — оновлюються кожні 3 години.
+# Готові фіди Atlantmarket, Mangalzavod і Vitan для Prom.ua — оновлюються кожні 3 години.
 # Бере фід Atlantmarket для Prom і дилерський прайс, прибирає ножі, товари зі знижкою від РРЦ < 23%
 # і товари, яких немає в прайсі, й публікує результат на GitHub Pages:
 #   https://<користувач>.github.io/<репозиторій>/atlantmarket-prom.xml
@@ -9,6 +9,8 @@
 #   MANGAL_HASH     — hash_tag з посилання на фід Mangalzavod
 #   MANGAL_SHEET_ID — id Google-таблиці прайсу Mangalzavod (оптові ціни — тому не в коді)
 # Mangalzavod: ціна = МРЦ з прайсу, без oldprice, без казанів/чавуну, без товарів зі знижкою B < 23% (scripts/mangal.mjs).
+# Vitan: прайс лише PDF, тому РРЦ товарів, що пройшли перевірку знижки ≥23%, лежать у scripts/vitan-rrc.json
+#   (без оптових цін); ціна = РРЦ, без oldprice і «Акції» (scripts/vitan.mjs). Новий прайс — оновити цей файл.
 # Сам дилерський прайс (оптові ціни) нікуди не публікується — він лише на час збирання.
 
 name: Фіди для Prom
@@ -89,10 +91,23 @@ jobs:
           if [ "$n" -lt 500 ]; then echo "::error::Mangalzavod: замало товарів ($n)"; exit 1; fi
           cp raw/mz/final.xml site/mangalzavod-prom.xml
 
+      - name: Vitan
+        id: vt
+        continue-on-error: true
+        run: |
+          mkdir -p raw/vt site
+          for f in prom.xml prom_camping.xml prom_furniture.xml; do
+            curl -fsSL --retry 3 --max-time 180 -o raw/vt/$f "https://vitan.in.ua/price/$f"
+          done
+          node scripts/vitan.mjs raw/vt/prom.xml scripts/vitan-rrc.json raw/vt/final.xml raw/vt/prom_camping.xml raw/vt/prom_furniture.xml
+          n=$(grep -c '<offer ' raw/vt/final.xml || true)
+          echo "Vitan, товарів: $n"
+          cp raw/vt/final.xml site/vitan-prom.xml
+
       - name: Якщо якийсь фід не зібрався — лишити попередню версію
         run: |
           mkdir -p site
-          for f in atlantmarket-prom.xml mangalzavod-prom.xml; do
+          for f in atlantmarket-prom.xml mangalzavod-prom.xml vitan-prom.xml; do
             if [ ! -s "site/$f" ]; then
               echo "::warning::$f не зібрався — публікую попередню версію"
               curl -fsSL --max-time 120 -o "site/$f" "https://marina-starrr.github.io/atlantmarket-feed/$f" || rm -f "site/$f"
@@ -109,7 +124,7 @@ jobs:
         uses: actions/deploy-pages@v4
 
       - name: Позначити запуск червоним, якщо якийсь фід не оновився
-        if: steps.atl.outcome == 'failure' || steps.mz.outcome == 'failure'
+        if: steps.atl.outcome == 'failure' || steps.mz.outcome == 'failure' || steps.vt.outcome == 'failure'
         run: |
-          echo "::error::Не оновився: ${{ steps.atl.outcome == 'failure' && 'Atlantmarket ' || '' }}${{ steps.mz.outcome == 'failure' && 'Mangalzavod' || '' }} — опубліковано попередню версію"
+          echo "::error::Не оновився: ${{ steps.atl.outcome == 'failure' && 'Atlantmarket ' || '' }}${{ steps.mz.outcome == 'failure' && 'Mangalzavod ' || '' }}${{ steps.vt.outcome == 'failure' && 'Vitan' || '' }} — опубліковано попередню версію"
           exit 1
