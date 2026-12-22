@@ -9,8 +9,8 @@
 #   MANGAL_HASH     — hash_tag з посилання на фід Mangalzavod
 #   MANGAL_SHEET_ID — id Google-таблиці прайсу Mangalzavod (оптові ціни — тому не в коді)
 # Mangalzavod: ціна = МРЦ з прайсу, без oldprice, без казанів/чавуну, без товарів зі знижкою B < 23% (scripts/mangal.mjs).
-# Vitan: прайс лише PDF, тому РРЦ товарів, що пройшли перевірку знижки ≥23%, лежать у scripts/vitan-rrc.json
-#   (без оптових цін); ціна = РРЦ, без oldprice і «Акції» (scripts/vitan.mjs). Новий прайс — оновити цей файл.
+# Vitan: знижка дилера −23% на весь асортимент; товари з тематичних фідів vitan.in.ua/price/ (без деталей димарів),
+#   ціна = РРЦ (для акційних — oldprice), без oldprice й «Акції» (scripts/vitan.mjs).
 # Сам дилерський прайс (оптові ціни) нікуди не публікується — він лише на час збирання.
 
 name: Фіди для Prom
@@ -96,10 +96,16 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p raw/vt site
-          for f in prom.xml prom_camping.xml prom_furniture.xml; do
-            curl -fsSL --retry 3 --max-time 180 -o raw/vt/$f "https://vitan.in.ua/price/$f"
+          for f in prom camping furniture swing swing_accessories sled barbecue garden_decor flower_stands design_tables pillows animals; do
+            [ $f = prom ] && n=prom.xml || n=prom_$f.xml
+            curl -fsSL --retry 3 --max-time 180 -o raw/vt/$n "https://vitan.in.ua/price/$n"
           done
-          node scripts/vitan.mjs raw/vt/prom.xml scripts/vitan-rrc.json raw/vt/final.xml raw/vt/prom_camping.xml raw/vt/prom_furniture.xml
+          cd raw/vt
+          node ../../scripts/vitan.mjs prom.xml final.xml "Кемпінг=prom_camping.xml" "Меблі=prom_furniture.xml" \
+            "Гойдалки садові=prom_swing.xml" "Комплектуючі до гойдалок=prom_swing_accessories.xml" "Санки=prom_sled.xml" \
+            "Для барбекю=prom_barbecue.xml" "Садовий декор=prom_garden_decor.xml" "Підставки під квіти=prom_flower_stands.xml" \
+            "Дизайнерські столи PALMARIUS=prom_design_tables.xml" "Подушки декоративні=prom_pillows.xml" "Товари для тварин=prom_animals.xml"
+          cd ../..
           n=$(grep -c '<offer ' raw/vt/final.xml || true)
           echo "Vitan, товарів: $n"
           cp raw/vt/final.xml site/vitan-prom.xml
