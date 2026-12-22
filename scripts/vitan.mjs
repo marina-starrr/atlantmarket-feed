@@ -33,6 +33,7 @@ const stat = { feed: 0, notInPrice: 0, blade: 0, dup: 0, kept: 0, inStock: 0, pr
 for (const m of xml.matchAll(/<offer ([^>]*)>([\s\S]*?)<\/offer>/g)) {
   stat.feed++;
   let [, attrs, body] = m;
+  body = body.replace(/\\(&apos;|')/g, '$1'); // у фіді Vitan буває «м\'який»
   const vc = tag(body, 'vendorCode');
   if (!rrc[vc]) { stat.notInPrice++; continue; }
   if (seen.has(vc)) { stat.dup++; continue; }
